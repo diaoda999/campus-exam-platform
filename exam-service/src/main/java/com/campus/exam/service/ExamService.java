@@ -6,9 +6,12 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.campus.exam.common.constant.RedisKeys;
+import com.campus.exam.common.context.LoginUser;
+import com.campus.exam.common.context.UserContext;
 import com.campus.exam.common.enums.ExamRecordStatusEnum;
 import com.campus.exam.common.enums.ExamStatusEnum;
 import com.campus.exam.common.enums.QuestionTypeEnum;
+import com.campus.exam.common.enums.RoleEnum;
 import com.campus.exam.common.exception.BizException;
 import com.campus.exam.common.result.PageResult;
 import com.campus.exam.common.result.ResultCode;
@@ -94,13 +97,36 @@ public class ExamService {
         exam.setClassId(dto.getClassId());
         exam.setStartTime(dto.getStartTime());
         exam.setEndTime(dto.getEndTime());
+        Integer switchLimit = dto.getSwitchLimit();
+        if (switchLimit == null || switchLimit < 1) {
+            switchLimit = 1;
+        }
         JSONObject monitor = new JSONObject();
-        monitor.set("switchLimit", dto.getSwitchLimit());
+        monitor.set("switchLimit", switchLimit);
         exam.setMonitorConfig(monitor.toString());
-        exam.setStatus(ExamStatusEnum.NOT_STARTED.getCode());
         if (dto.getId() == null) {
+            exam.setCreatorId(UserContext.getUserId());
+            exam.setStatus(ExamStatusEnum.NOT_STARTED.getCode());
             examMapper.insert(exam);
         } else {
+            Exam existed = examMapper.selectById(dto.getId());
+            if (existed == null) {
+                throw new BizException(ResultCode.NOT_FOUND, "考试不存在");
+            }
+            checkExamOwner(existed);
+            if (!ExamStatusEnum.NOT_STARTED.getCode().equals(existed.getStatus())) {
+                throw new BizException(ResultCode.EXAM_RECORD_CONFLICT, "考试已开始或已结束，不能修改");
+            }
+            Long records = recordMapper.selectCount(Wrappers.<ExamRecord>lambdaQuery()
+                    .eq(ExamRecord::getExamId, dto.getId()));
+            if (records > 0) {
+                throw new BizException(ResultCode.EXAM_RECORD_CONFLICT, "已有考生记录，不能修改考试");
+            }
+            if (LocalDateTime.now().isAfter(existed.getStartTime())) {
+                throw new BizException(ResultCode.EXAM_RECORD_CONFLICT, "考试已开始，不能修改");
+            }
+            exam.setCreatorId(existed.getCreatorId());
+            exam.setStatus(existed.getStatus());
             examMapper.updateById(exam);
         }
         return exam.getId();
@@ -108,12 +134,45 @@ public class ExamService {
 
     @Transactional
     public void delete(Long id) {
+        Exam exam = examMapper.selectById(id);
+        if (exam == null) {
+            throw new BizException(ResultCode.NOT_FOUND, "考试不存在");
+        }
+        checkExamOwner(exam);
+        Long records = recordMapper.selectCount(Wrappers.<ExamRecord>lambdaQuery().eq(ExamRecord::getExamId, id));
+        Long violations = violationMapper.selectCount(Wrappers.<ExamViolation>lambdaQuery()
+                .eq(ExamViolation::getExamId, id));
+        if (records > 0 || violations > 0) {
+            throw new BizException("考试存在考试记录或违规记录，不能删除");
+        }
         examMapper.deleteById(id);
+        redisTemplate.delete(RedisKeys.classStat(exam.getClassId(), id));
     }
 
-    public PageResult<ExamManageVO> teacherPage(long pageNum, long pageSize) {
+    /** 教师只能操作本人创建的考试，管理员放行 */
+    private void checkExamOwner(Exam exam) {
+        LoginUser user = UserContext.get();
+        if (user == null || RoleEnum.ADMIN.getCode().equals(user.getRole())) {
+            return;
+        }
+        if (!user.getUserId().equals(exam.getCreatorId())) {
+            throw new BizException(ResultCode.FORBIDDEN);
+        }
+    }
+
+    public PageResult<ExamManageVO> teacherPage(long pageNum, long pageSize,
+                                                Long classId, Integer status, String keyword) {
+        LoginUser user = UserContext.get();
+        Long creatorId = user != null && RoleEnum.TEACHER.getCode().equals(user.getRole())
+                ? user.getUserId() : null;
         Page<Exam> page = examMapper.selectPage(new Page<>(pageNum, pageSize),
-                Wrappers.<Exam>lambdaQuery().orderByDesc(Exam::getStartTime));
+                Wrappers.<Exam>lambdaQuery()
+                        .and(creatorId != null, wrapper -> wrapper
+                                .eq(Exam::getCreatorId, creatorId).or().isNull(Exam::getCreatorId))
+                        .eq(classId != null, Exam::getClassId, classId)
+                        .eq(status != null, Exam::getStatus, status)
+                        .like(keyword != null && !keyword.isBlank(), Exam::getExamName, keyword)
+                        .orderByDesc(Exam::getStartTime));
         Map<Long, String> paperNames = paperMapper.selectBatchIds(
                         page.getRecords().stream().map(Exam::getPaperId).distinct().toList())
                 .stream().collect(HashMap::new, (m, p) -> m.put(p.getId(), p.getName()), HashMap::putAll);
@@ -133,9 +192,12 @@ public class ExamService {
             vo.setEndTime(e.getEndTime());
             vo.setStatus(e.getStatus());
             vo.setStatusDesc(resolveExamStatus(e));
+            vo.setSwitchLimit(parseSwitchLimit(e.getMonitorConfig()));
             int total = studentCount.computeIfAbsent(e.getClassId(), cid ->
                     Math.toIntExact(userMapper.selectCount(Wrappers.<SysUser>lambdaQuery()
-                            .eq(SysUser::getClassId, cid))));
+                            .eq(SysUser::getClassId, cid)
+                            .eq(SysUser::getRole, RoleEnum.STUDENT.getCode())
+                            .eq(SysUser::getStatus, 1))));
             vo.setTotalStudents(total);
             vo.setSubmittedCount((int) recordMapper.countSubmitted(e.getId()));
             list.add(vo);
@@ -160,6 +222,10 @@ public class ExamService {
     // ========================= 学生端 =========================
 
     public List<StudentExamVO> studentList(Long userId, Long classId) {
+        if (classId == null) {
+            SysUser student = userMapper.selectById(userId);
+            classId = student == null ? null : student.getClassId();
+        }
         List<Exam> exams = examMapper.selectList(Wrappers.<Exam>lambdaQuery()
                 .eq(classId != null, Exam::getClassId, classId)
                 .orderByDesc(Exam::getStartTime));
@@ -206,6 +272,13 @@ public class ExamService {
         if (now.isAfter(exam.getEndTime())) {
             throw new BizException(ResultCode.EXAM_FINISHED);
         }
+        if (ExamStatusEnum.NOT_STARTED.getCode().equals(exam.getStatus())) {
+            Exam statusUpdate = new Exam();
+            statusUpdate.setId(examId);
+            statusUpdate.setStatus(ExamStatusEnum.IN_PROGRESS.getCode());
+            examMapper.updateById(statusUpdate);
+            exam.setStatus(ExamStatusEnum.IN_PROGRESS.getCode());
+        }
 
         ExamRecord record = recordMapper.selectByExamAndUser(examId, userId);
         if (record == null) {
@@ -222,7 +295,8 @@ public class ExamService {
         } else {
             ExamRecordStatusEnum status = ExamRecordStatusEnum.values()[record.getStatus()];
             if (status.isFinal() || status == ExamRecordStatusEnum.SUBMITTED
-                    || status == ExamRecordStatusEnum.AUTO_COLLECTING) {
+                    || status == ExamRecordStatusEnum.AUTO_COLLECTING
+                    || status == ExamRecordStatusEnum.GRADING) {
                 throw new BizException(ResultCode.EXAM_RECORD_CONFLICT, "你已完成本场考试");
             }
             // 重进：旧 Token 作废，版本号递增
@@ -247,8 +321,35 @@ public class ExamService {
     }
 
     /** 自动保存单题作答：HSET 增量写入 + 滑动续期会话 */
+    @Transactional
     public void autoSave(String examToken, AutoSaveDTO dto, Long userId) {
-        validateExamToken(examToken, dto.getExamId(), userId);
+        validateExamToken(examToken, dto.getExamId(), userId, false);
+        ExamRecord record = recordMapper.selectByExamAndUser(dto.getExamId(), userId);
+        if (record == null) {
+            throw new BizException(ResultCode.EXAM_RECORD_CONFLICT);
+        }
+        ExamRecordStatusEnum status = ExamRecordStatusEnum.values()[record.getStatus()];
+        if (status != ExamRecordStatusEnum.IN_PROGRESS
+                && status != ExamRecordStatusEnum.ABNORMAL_INTERRUPTED) {
+            throw new BizException(ResultCode.EXAM_RECORD_CONFLICT, "当前状态不允许继续作答");
+        }
+        Exam exam = mustExam(dto.getExamId());
+        Integer limit = parseSwitchLimit(exam.getMonitorConfig());
+        int violations = record.getViolationCount() == null ? 0 : record.getViolationCount();
+        if (limit != null && violations >= limit) {
+            forceFinish(exam, record, ExamRecordStatusEnum.SUBMITTED);
+            invalidateExamRuntime(exam.getId(), userId, examToken);
+            return;
+        }
+        Long belongs = paperQuestionMapper.selectCount(Wrappers.<PaperQuestion>lambdaQuery()
+                .eq(PaperQuestion::getPaperId, exam.getPaperId())
+                .eq(PaperQuestion::getQuestionId, dto.getQuestionId()));
+        if (belongs == 0) {
+            throw new BizException("题目不属于本场考试");
+        }
+        if (dto.getContent() != null && dto.getContent().length() > 2000) {
+            throw new BizException("单题作答内容过长");
+        }
         String key = RedisKeys.answerSnapshot(dto.getExamId(), userId);
         redisTemplate.opsForHash().put(key, String.valueOf(dto.getQuestionId()),
                 dto.getContent() == null ? "" : dto.getContent());
@@ -261,14 +362,14 @@ public class ExamService {
 
     /** 心跳：仅滑动续期，用于识别异常断线 */
     public void heartbeat(String examToken, Long examId, Long userId) {
-        validateExamToken(examToken, examId, userId);
+        validateExamToken(examToken, examId, userId, false);
         touchSession(examId, userId);
     }
 
     /** 违规上报，达到监考策略阈值则服务端强制收卷 */
     @Transactional
     public void reportViolation(String examToken, ViolationDTO dto, Long userId) {
-        validateExamToken(examToken, dto.getExamId(), userId);
+        validateExamToken(examToken, dto.getExamId(), userId, true);
         Exam exam = mustExam(dto.getExamId());
         ExamRecord record = recordMapper.selectByExamAndUser(dto.getExamId(), userId);
         if (record == null) {
@@ -301,7 +402,17 @@ public class ExamService {
      */
     @Transactional
     public SubmitResultVO submit(String examToken, SubmitExamDTO dto, Long userId) {
-        validateExamToken(examToken, dto.getExamId(), userId);
+        validateExamToken(examToken, dto.getExamId(), userId, true);
+        if (dto.getAnswers() != null) {
+            if (dto.getAnswers().size() > 500) {
+                throw new BizException("作答条目过多");
+            }
+            dto.getAnswers().values().forEach(content -> {
+                if (content != null && content.length() > 2000) {
+                    throw new BizException("单题作答内容过长");
+                }
+            });
+        }
         Exam exam = mustExam(dto.getExamId());
         RLock lock = redissonClient.getLock(RedisKeys.submitLock(exam.getId(), userId));
         boolean locked;
@@ -372,6 +483,15 @@ public class ExamService {
         return buildSubmitResult(record, waiting);
     }
 
+    /** 教师查看某场考试的违规记录 */
+    public List<ExamViolation> violationList(Long examId) {
+        Exam exam = mustExam(examId);
+        checkExamOwner(exam);
+        return violationMapper.selectList(Wrappers.<ExamViolation>lambdaQuery()
+                .eq(ExamViolation::getExamId, examId)
+                .orderByDesc(ExamViolation::getId));
+    }
+
     // ========================= 内部方法 =========================
 
     private SubmitResultVO buildSubmitResult(ExamRecord record, boolean waiting) {
@@ -391,6 +511,11 @@ public class ExamService {
     }
 
     private String issueExamToken(Long examId, Long userId, Integer version, LocalDateTime endTime) {
+        String currentKey = RedisKeys.examCurrentToken(examId, userId);
+        String previous = redisTemplate.opsForValue().get(currentKey);
+        if (previous != null) {
+            redisTemplate.delete(RedisKeys.examToken(previous));
+        }
         String token = IdUtil.fastSimpleUUID();
         JSONObject bind = new JSONObject();
         bind.set("userId", userId);
@@ -398,13 +523,17 @@ public class ExamService {
         bind.set("version", version);
         long ttlSeconds = Duration.between(LocalDateTime.now(), endTime).getSeconds()
                 + RedisKeys.EXAM_TOKEN_GRACE_MINUTES * 60;
-        redisTemplate.opsForValue().set(RedisKeys.examToken(token), bind.toString(),
-                Math.max(ttlSeconds, 60), TimeUnit.SECONDS);
+        long ttl = Math.max(ttlSeconds, 60);
+        redisTemplate.opsForValue().set(RedisKeys.examToken(token), bind.toString(), ttl, TimeUnit.SECONDS);
+        redisTemplate.opsForValue().set(currentKey, token, ttl, TimeUnit.SECONDS);
         return token;
     }
 
-    /** 双重校验：Token 存在，且绑定的考生/考试与请求完全一致，防止横向越权 */
-    private void validateExamToken(String token, Long examId, Long userId) {
+    /**
+     * 双重校验：Token 存在且绑定考生/考试一致，版本号与当前记录一致，且为当前有效 Token。
+     * 时间窗校验：allowGrace 为 true 时允许交卷宽限，否则必须在结束时间之前。
+     */
+    private void validateExamToken(String token, Long examId, Long userId, boolean allowGrace) {
         if (token == null || token.isBlank()) {
             throw new BizException(ResultCode.EXAM_TOKEN_INVALID);
         }
@@ -418,11 +547,29 @@ public class ExamService {
         if (!userId.equals(bindUser) || !examId.equals(bindExam)) {
             throw new BizException(ResultCode.EXAM_TOKEN_INVALID, "考试凭证与当前考试不匹配");
         }
+        String current = redisTemplate.opsForValue().get(RedisKeys.examCurrentToken(examId, userId));
+        if (!token.equals(current)) {
+            throw new BizException(ResultCode.EXAM_TOKEN_INVALID, "考试凭证已失效，请重新进入考试");
+        }
+        ExamRecord record = recordMapper.selectByExamAndUser(examId, userId);
+        Integer bindVersion = bind.getInt("version");
+        if (record == null || record.getTokenVersion() == null
+                || !record.getTokenVersion().equals(bindVersion)) {
+            throw new BizException(ResultCode.EXAM_TOKEN_INVALID, "考试凭证已失效，请重新进入考试");
+        }
+        Exam exam = mustExam(examId);
+        LocalDateTime deadline = allowGrace
+                ? exam.getEndTime().plusMinutes(RedisKeys.EXAM_TOKEN_GRACE_MINUTES)
+                : exam.getEndTime();
+        if (LocalDateTime.now().isAfter(deadline)) {
+            throw new BizException(ResultCode.EXAM_FINISHED);
+        }
     }
 
     private void invalidateExamRuntime(Long examId, Long userId, String token) {
         redisTemplate.delete(RedisKeys.answerSnapshot(examId, userId));
         redisTemplate.delete(RedisKeys.examSession(examId, userId));
+        redisTemplate.delete(RedisKeys.examCurrentToken(examId, userId));
         if (token != null) {
             redisTemplate.delete(RedisKeys.examToken(token));
         }

@@ -28,4 +28,6 @@ public class ExamManageVO {
     /** 应交人数 / 已交人数 */
     private Integer totalStudents;
     private Integer submittedCount;
+    /** 切屏次数上限 */
+    private Integer switchLimit;
 }

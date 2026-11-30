@@ -1,5 +1,6 @@
 package com.campus.exam.admin.controller;
 
+import com.campus.exam.admin.security.RequireRole;
 import com.campus.exam.common.result.Result;
 import com.campus.exam.model.dto.ClassDTO;
 import com.campus.exam.model.entity.SysClass;
@@ -21,10 +22,12 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/classes")
 @RequiredArgsConstructor
+@RequireRole("ADMIN")
 public class ClassController {
 
     private final ClassService classService;
 
+    @RequireRole({"ADMIN", "TEACHER"})
     @GetMapping("/list")
     public Result<List<SysClass>> list() {
         return Result.ok(classService.list());

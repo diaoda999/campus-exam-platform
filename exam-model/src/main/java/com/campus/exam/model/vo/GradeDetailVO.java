@@ -3,6 +3,7 @@ package com.campus.exam.model.vo;
 import lombok.Data;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -17,6 +18,9 @@ public class GradeDetailVO {
     private Integer recordStatus;
     private BigDecimal objectiveScore;
     private BigDecimal subjectiveScore;
+    private Integer violationCount;
+    private LocalDateTime startTime;
+    private LocalDateTime submitTime;
     private List<AnswerItem> items;
 
     @Data

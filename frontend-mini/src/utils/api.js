@@ -11,10 +11,21 @@ export const knowledgeTree = () => request.get('/api/knowledge/tree')
 export const saveKnowledge = (data) => request.post('/api/knowledge', data)
 export const deleteKnowledge = (id) => request.delete('/api/knowledge', { params: { id } })
 export const classList = () => request.get('/api/classes/list')
+export const saveClass = (data) => request.post('/api/classes', data)
+export const deleteClass = (id) => request.delete('/api/classes', { params: { id } })
+
+// 用户
+export const userPage = (params) => request.get('/api/users/page', { params })
+export const createUser = (data) => request.post('/api/users', data)
+export const updateUser = (data) => request.put('/api/users', data)
+export const deleteUser = (id) => request.delete('/api/users', { params: { id } })
+export const currentUser = () => request.get('/api/auth/me')
+export const logoutRequest = () => request.post('/api/auth/logout')
 
 // 试卷
 export const autoGenerate = (data) => request.post('/api/paper/auto-generate', data)
 export const savePaper = (data) => request.post('/api/paper/save', data)
+export const replacePaperQuestion = (data) => request.post('/api/paper/replace', data)
 export const paperDetail = (id) => request.get('/api/paper/detail', { params: { id } })
 export const paperPage = (params) => request.post('/api/paper/page', null, { params })
 export const publishPaper = (id) => request.post('/api/paper/publish', null, { params: { id } })
@@ -30,6 +41,7 @@ export const heartbeat = (examId) => request.post('/api/exam/heartbeat', null, {
 export const reportViolation = (data) => request.post('/api/exam/violation', data)
 export const submitExam = (data) => request.post('/api/exam/submit', data)
 export const deleteExam = (id) => request.delete('/api/exam', { params: { id } })
+export const examViolations = (examId) => request.get('/api/exam/violations', { params: { examId } })
 
 // 阅卷
 export const gradeTodo = (examId) => request.get('/api/grade/todo', { params: { examId } })

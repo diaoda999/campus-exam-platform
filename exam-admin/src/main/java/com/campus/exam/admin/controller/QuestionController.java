@@ -1,5 +1,6 @@
 package com.campus.exam.admin.controller;
 
+import com.campus.exam.admin.security.RequireRole;
 import com.campus.exam.common.result.PageResult;
 import com.campus.exam.common.result.Result;
 import com.campus.exam.model.dto.QuestionDTO;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/question")
 @RequiredArgsConstructor
+@RequireRole({"TEACHER", "ADMIN"})
 public class QuestionController {
 
     private final QuestionService questionService;

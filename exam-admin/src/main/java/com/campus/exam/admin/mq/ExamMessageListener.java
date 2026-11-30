@@ -6,6 +6,7 @@ import com.campus.exam.model.mq.ExamMqMessage;
 import com.campus.exam.service.ExamCollectService;
 import com.campus.exam.service.GradeService;
 import com.campus.exam.service.StatService;
+import com.campus.exam.service.support.ReliableMessageSender;
 import com.rabbitmq.client.Channel;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -35,6 +36,7 @@ public class ExamMessageListener {
     private final GradeService gradeService;
     private final StatService statService;
     private final StringRedisTemplate redisTemplate;
+    private final ReliableMessageSender messageSender;
 
     @RabbitListener(queues = MQConstants.COLLECT_QUEUE)
     public void onCollect(@Payload String payload, Channel channel,
@@ -75,6 +77,7 @@ public class ExamMessageListener {
             long times = retry == null ? 1 : retry;
             if (times >= MQConstants.MAX_CONSUME_RETRY) {
                 log.error("{}消息达到最大重试次数，进入死信 msgKey={}", biz, msgKey, e);
+                messageSender.markDeadByMsgKey(msgKey);
                 channel.basicReject(tag, false);
             } else {
                 log.warn("{}消息消费失败，第{}次重新入队 msgKey={}", biz, times, msgKey, e);

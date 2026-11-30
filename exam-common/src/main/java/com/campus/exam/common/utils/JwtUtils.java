@@ -30,10 +30,21 @@ public final class JwtUtils {
     }
 
     public static String generate(Long userId, String username, String role, String secret, Long ttlMillis) {
+        return generate(userId, username, role, null, null, secret, ttlMillis);
+    }
+
+    public static String generate(Long userId, String username, String role, Long classId,
+                                  String realName, String secret, Long ttlMillis) {
         Map<String, Object> claims = new HashMap<>();
         claims.put("uid", userId);
         claims.put("username", username);
         claims.put("role", role);
+        if (classId != null) {
+            claims.put("classId", classId);
+        }
+        if (realName != null) {
+            claims.put("realName", realName);
+        }
         long ttl = ttlMillis == null ? DEFAULT_TTL_MILLIS : ttlMillis;
         Date now = new Date();
         return Jwts.builder()
@@ -58,5 +69,13 @@ public final class JwtUtils {
             return number.longValue();
         }
         return uid == null ? null : Long.valueOf(uid.toString());
+    }
+
+    public static Long getClassId(Claims claims) {
+        Object classId = claims.get("classId");
+        if (classId instanceof Number number) {
+            return number.longValue();
+        }
+        return classId == null ? null : Long.valueOf(classId.toString());
     }
 }

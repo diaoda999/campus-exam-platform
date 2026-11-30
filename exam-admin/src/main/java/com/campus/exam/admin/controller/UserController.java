@@ -1,9 +1,11 @@
 package com.campus.exam.admin.controller;
 
+import com.campus.exam.admin.security.RequireRole;
 import com.campus.exam.common.result.PageResult;
 import com.campus.exam.common.result.Result;
 import com.campus.exam.model.dto.UserDTO;
 import com.campus.exam.model.vo.UserVO;
+import com.campus.exam.service.AuthService;
 import com.campus.exam.service.SysUserService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -21,9 +23,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/users")
 @RequiredArgsConstructor
+@RequireRole("ADMIN")
 public class UserController {
 
     private final SysUserService userService;
+    private final AuthService authService;
 
     @GetMapping("/page")
     public Result<PageResult<UserVO>> page(@RequestParam(defaultValue = "1") long pageNum,
@@ -47,6 +51,12 @@ public class UserController {
     @DeleteMapping
     public Result<Void> delete(@RequestParam Long id) {
         userService.delete(id);
+        return Result.ok();
+    }
+
+    @PostMapping("/offline")
+    public Result<Void> offline(@RequestParam Long id) {
+        authService.forceOffline(id);
         return Result.ok();
     }
 }

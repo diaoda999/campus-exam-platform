@@ -1,6 +1,7 @@
 package com.campus.exam.admin.config;
 
 import com.campus.exam.admin.security.JwtInterceptor;
+import com.campus.exam.admin.security.RoleInterceptor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
@@ -12,10 +13,12 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 public class WebConfig implements WebMvcConfigurer {
 
     private final JwtInterceptor jwtInterceptor;
+    private final RoleInterceptor roleInterceptor;
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(jwtInterceptor)
+                .order(0)
                 .addPathPatterns("/api/**")
                 .excludePathPatterns(
                         "/api/auth/login",
@@ -27,6 +30,9 @@ public class WebConfig implements WebMvcConfigurer {
                         "/favicon.ico",
                         "/actuator/health"
                 );
+        registry.addInterceptor(roleInterceptor)
+                .order(1)
+                .addPathPatterns("/api/**");
     }
 
     @Override

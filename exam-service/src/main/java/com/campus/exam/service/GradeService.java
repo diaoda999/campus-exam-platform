@@ -4,9 +4,12 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.campus.exam.common.constant.MQConstants;
 import com.campus.exam.common.constant.RedisKeys;
+import com.campus.exam.common.context.LoginUser;
+import com.campus.exam.common.context.UserContext;
 import com.campus.exam.common.enums.ExamRecordStatusEnum;
 import com.campus.exam.common.enums.ExamStatusEnum;
 import com.campus.exam.common.enums.QuestionTypeEnum;
+import com.campus.exam.common.enums.RoleEnum;
 import com.campus.exam.common.exception.BizException;
 import com.campus.exam.common.result.ResultCode;
 import com.campus.exam.mapper.ExamAnswerMapper;
@@ -15,6 +18,7 @@ import com.campus.exam.mapper.ExamRecordMapper;
 import com.campus.exam.mapper.PaperMapper;
 import com.campus.exam.mapper.PaperQuestionMapper;
 import com.campus.exam.mapper.QuestionMapper;
+import com.campus.exam.mapper.SysClassMapper;
 import com.campus.exam.mapper.SysUserMapper;
 import com.campus.exam.model.dto.GradeFinishDTO;
 import com.campus.exam.model.dto.GradeScoreDTO;
@@ -24,6 +28,7 @@ import com.campus.exam.model.entity.ExamRecord;
 import com.campus.exam.model.entity.Paper;
 import com.campus.exam.model.entity.PaperQuestion;
 import com.campus.exam.model.entity.Question;
+import com.campus.exam.model.entity.SysClass;
 import com.campus.exam.model.entity.SysUser;
 import com.campus.exam.model.mq.ExamMqMessage;
 import com.campus.exam.model.vo.GradeDetailVO;
@@ -54,6 +59,7 @@ public class GradeService {
     private final PaperQuestionMapper paperQuestionMapper;
     private final QuestionMapper questionMapper;
     private final SysUserMapper userMapper;
+    private final SysClassMapper classMapper;
     private final StringRedisTemplate redisTemplate;
     private final ReliableMessageSender messageSender;
 
@@ -63,8 +69,11 @@ public class GradeService {
         if (exam == null) {
             throw new BizException(ResultCode.NOT_FOUND, "考试不存在");
         }
+        checkTeacherPermission(exam);
         List<SysUser> students = userMapper.selectList(Wrappers.<SysUser>lambdaQuery()
-                .eq(SysUser::getClassId, exam.getClassId()));
+                .eq(SysUser::getClassId, exam.getClassId())
+                .eq(SysUser::getRole, RoleEnum.STUDENT.getCode())
+                .eq(SysUser::getStatus, 1));
         List<ExamRecord> records = recordMapper.selectByExamAndStatus(examId, List.of(
                 ExamRecordStatusEnum.GRADING.getCode(),
                 ExamRecordStatusEnum.GRADED.getCode(),
@@ -76,6 +85,15 @@ public class GradeService {
         for (SysUser s : students) {
             ExamRecord r = recordMap.get(s.getId());
             if (r == null) {
+                GradeTodoVO absent = new GradeTodoVO();
+                absent.setExamId(examId);
+                absent.setUserId(s.getId());
+                absent.setStudentName(s.getRealName());
+                absent.setUsername(s.getUsername());
+                absent.setRecordStatus(null);
+                absent.setRecordStatusDesc("缺考");
+                absent.setRemainSubjectiveCount(0);
+                result.add(absent);
                 continue;
             }
             GradeTodoVO vo = new GradeTodoVO();
@@ -103,11 +121,19 @@ public class GradeService {
 
     /** 某考生整卷批改详情 */
     public GradeDetailVO detail(Long examId, Long userId) {
+        Exam exam = examMapper.selectById(examId);
+        if (exam == null) {
+            throw new BizException(ResultCode.NOT_FOUND, "考试不存在");
+        }
+        checkTeacherPermission(exam);
         ExamRecord record = recordMapper.selectByExamAndUser(examId, userId);
         if (record == null) {
             throw new BizException(ResultCode.NOT_FOUND, "无该考生考试记录");
         }
         SysUser student = userMapper.selectById(userId);
+        if (student == null || !exam.getClassId().equals(student.getClassId())) {
+            throw new BizException(ResultCode.NOT_FOUND, "考生不属于本场考试班级");
+        }
         List<GradeDetailVO.AnswerItem> items = answerMapper.selectGradeItems(examId, userId);
         List<Question> questions = questionMapper.selectBatchIds(items.stream()
                 .map(GradeDetailVO.AnswerItem::getQuestionId).toList());
@@ -129,14 +155,36 @@ public class GradeService {
         vo.setRecordStatus(record.getStatus());
         vo.setObjectiveScore(record.getObjectiveScore());
         vo.setSubjectiveScore(record.getSubjectiveScore());
+        vo.setViolationCount(record.getViolationCount());
+        vo.setStartTime(record.getStartTime());
+        vo.setSubmitTime(record.getSubmitTime());
         vo.setItems(items);
         return vo;
     }
 
-    /** 逐题打分（同步更新 Redis 临时成绩，断电不丢批改进度） */
+    /** 逐题打分，仅允许对主观题、待批改记录操作 */
     @Transactional
     public void score(GradeScoreDTO dto) {
-        Paper paper = paperOfExam(dto.getExamId());
+        Exam exam = examMapper.selectById(dto.getExamId());
+        if (exam == null) {
+            throw new BizException(ResultCode.NOT_FOUND, "考试不存在");
+        }
+        checkTeacherPermission(exam);
+        ExamRecord record = recordMapper.selectByExamAndUser(dto.getExamId(), dto.getUserId());
+        if (record == null) {
+            throw new BizException(ResultCode.NOT_FOUND, "无该考生考试记录");
+        }
+        if (!ExamRecordStatusEnum.GRADING.getCode().equals(record.getStatus())) {
+            throw new BizException(ResultCode.EXAM_RECORD_CONFLICT, "当前记录不在待批改状态");
+        }
+        Question question = questionMapper.selectById(dto.getQuestionId());
+        if (question == null || QuestionTypeEnum.isObjective(question.getType())) {
+            throw new BizException("只能对主观题打分");
+        }
+        Paper paper = paperMapper.selectById(exam.getPaperId());
+        if (paper == null) {
+            throw new BizException(ResultCode.NOT_FOUND, "试卷不存在");
+        }
         PaperQuestion pq = paperQuestionMapper.selectOne(Wrappers.<PaperQuestion>lambdaQuery()
                 .eq(PaperQuestion::getPaperId, paper.getId())
                 .eq(PaperQuestion::getQuestionId, dto.getQuestionId()));
@@ -158,11 +206,7 @@ public class GradeService {
         answer.setComment(dto.getComment());
         answer.setUpdateTime(LocalDateTime.now());
         answerMapper.updateById(answer);
-
-        String key = RedisKeys.gradeTemp(dto.getExamId(), dto.getUserId());
-        redisTemplate.opsForHash().put(key, String.valueOf(dto.getQuestionId()),
-                dto.getScore().toPlainString());
-        redisTemplate.expire(key, 24, java.util.concurrent.TimeUnit.HOURS);
+        redisTemplate.delete(RedisKeys.classStat(exam.getClassId(), dto.getExamId()));
     }
 
     /** 教师确认某考生主观题批改完成，异步汇总总分 */
@@ -191,6 +235,12 @@ public class GradeService {
             messageSender.markConsumed(msg.getMsgKey());
             return;
         }
+        ExamRecordStatusEnum recordStatus = ExamRecordStatusEnum.values()[record.getStatus()];
+        if (recordStatus == ExamRecordStatusEnum.PUBLISHED) {
+            // 已发布记录不再回退状态
+            messageSender.markConsumed(msg.getMsgKey());
+            return;
+        }
         List<ExamAnswer> answers = answerMapper.selectByExamAndUser(msg.getExamId(), msg.getUserId());
         BigDecimal subjective = BigDecimal.ZERO;
         for (ExamAnswer a : answers) {
@@ -207,6 +257,10 @@ public class GradeService {
         update.setStatus(ExamRecordStatusEnum.GRADED.getCode());
         recordMapper.updateById(update);
         redisTemplate.delete(RedisKeys.gradeTemp(msg.getExamId(), msg.getUserId()));
+        Exam exam = examMapper.selectById(msg.getExamId());
+        if (exam != null) {
+            redisTemplate.delete(RedisKeys.classStat(exam.getClassId(), msg.getExamId()));
+        }
         messageSender.markConsumed(msg.getMsgKey());
         log.info("成绩汇总完成 examId={} userId={} total={}", msg.getExamId(), msg.getUserId(),
                 objective.add(subjective));
@@ -249,16 +303,30 @@ public class GradeService {
                 MQConstants.STAT_ROUTING_KEY, statMsg);
     }
 
-    /** 学生查看自己已发布成绩 */
+    /** 学生查看自己已发布成绩；未发布时分数置空 */
     public ExamRecord myResult(Long examId, Long userId) {
-        return recordMapper.selectByExamAndUser(examId, userId);
+        ExamRecord record = recordMapper.selectByExamAndUser(examId, userId);
+        if (record == null) {
+            throw new BizException(ResultCode.NOT_FOUND, "无本场考试记录");
+        }
+        if (!ExamRecordStatusEnum.PUBLISHED.getCode().equals(record.getStatus())) {
+            record.setObjectiveScore(null);
+            record.setSubjectiveScore(null);
+            record.setTotalScore(null);
+        }
+        return record;
     }
 
-    private Paper paperOfExam(Long examId) {
-        Exam exam = examMapper.selectById(examId);
-        if (exam == null) {
-            throw new BizException(ResultCode.NOT_FOUND, "考试不存在");
+    /** 教师只能操作本人负责班级的考试，管理员放行 */
+    private void checkTeacherPermission(Exam exam) {
+        LoginUser user = UserContext.get();
+        if (user == null || RoleEnum.ADMIN.getCode().equals(user.getRole())) {
+            return;
         }
-        return paperMapper.selectById(exam.getPaperId());
+        SysClass clazz = exam.getClassId() == null ? null : classMapper.selectById(exam.getClassId());
+        if (clazz != null && clazz.getTeacherId() != null
+                && !user.getUserId().equals(clazz.getTeacherId())) {
+            throw new BizException(ResultCode.FORBIDDEN);
+        }
     }
 }

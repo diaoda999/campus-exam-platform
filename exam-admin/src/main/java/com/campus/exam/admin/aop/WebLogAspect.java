@@ -1,5 +1,7 @@
 package com.campus.exam.admin.aop;
 
+import com.campus.exam.common.context.LoginUser;
+import com.campus.exam.common.context.UserContext;
 import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
@@ -20,17 +22,19 @@ public class WebLogAspect {
     public Object around(ProceedingJoinPoint pjp) throws Throwable {
         long start = System.currentTimeMillis();
         String method = pjp.getSignature().toShortString();
+        LoginUser user = UserContext.get();
+        String operator = user == null ? "anonymous" : user.getUserId() + "/" + user.getUsername();
         try {
             Object result = pjp.proceed();
             long cost = System.currentTimeMillis() - start;
             if (cost > SLOW_THRESHOLD_MS) {
-                log.warn("[SLOW] {} 耗时 {}ms", method, cost);
+                log.warn("[SLOW] {} 用户 {} 耗时 {}ms", method, operator, cost);
             } else {
-                log.info("[API] {} 耗时 {}ms", method, cost);
+                log.info("[API] {} 用户 {} 耗时 {}ms", method, operator, cost);
             }
             return result;
         } catch (Throwable t) {
-            log.error("[ERR] {} 异常: {}", method, t.getMessage());
+            log.error("[ERR] {} 用户 {} 异常: {}", method, operator, t.getMessage());
             throw t;
         }
     }

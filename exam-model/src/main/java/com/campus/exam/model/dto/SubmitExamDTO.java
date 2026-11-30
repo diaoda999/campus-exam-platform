@@ -1,6 +1,7 @@
 package com.campus.exam.model.dto;
 
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.util.Map;
@@ -16,5 +17,6 @@ public class SubmitExamDTO {
     private Long examId;
 
     /** questionId -> 作答内容 */
+    @Size(max = 500, message = "作答条目过多")
     private Map<Long, String> answers;
 }

@@ -44,6 +44,10 @@
       <template v-if="detail">
         <el-descriptions :column="3" border style="margin-bottom:12px">
           <el-descriptions-item label="客观题得分">{{detail.objectiveScore}}</el-descriptions-item>
+          <el-descriptions-item label="主观题得分">{{detail.subjectiveScore}}</el-descriptions-item>
+          <el-descriptions-item label="违规次数">{{detail.violationCount}}</el-descriptions-item>
+          <el-descriptions-item label="进入时间">{{detail.startTime}}</el-descriptions-item>
+          <el-descriptions-item label="交卷时间">{{detail.submitTime}}</el-descriptions-item>
         </el-descriptions>
         <div v-for="(item,idx) in detail.items" :key="item.questionId" class="grade-item">
           <p><b>{{idx+1}}.（满分{{item.fullScore}}分 · {{item.typeDesc}}）</b>{{item.stem}}</p>

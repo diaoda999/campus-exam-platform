@@ -67,7 +67,8 @@ public class ExamAnswerPersister {
             }
             String content = snapshot == null ? null : snapshot.get(q.getId());
             boolean objective = QuestionTypeEnum.isObjective(q.getType());
-            BigDecimal score = BigDecimal.ZERO;
+            // 主观题等待教师打分，初始得分为空
+            BigDecimal score = null;
             if (objective) {
                 score = ObjectiveScorer.score(q.getType(), q.getAnswer(), content, pq.getScore());
                 objectiveScore = objectiveScore.add(score);

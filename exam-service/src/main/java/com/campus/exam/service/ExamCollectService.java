@@ -7,6 +7,7 @@ import com.campus.exam.common.constant.RedisKeys;
 import com.campus.exam.common.enums.ExamRecordStatusEnum;
 import com.campus.exam.common.enums.ExamStatusEnum;
 import com.campus.exam.common.enums.LocalMessageStatusEnum;
+import com.campus.exam.common.exception.BizException;
 import com.campus.exam.mapper.ExamMapper;
 import com.campus.exam.mapper.ExamRecordMapper;
 import com.campus.exam.model.entity.Exam;
@@ -16,6 +17,8 @@ import com.campus.exam.service.support.ExamAnswerPersister;
 import com.campus.exam.service.support.ReliableMessageSender;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,6 +42,7 @@ public class ExamCollectService {
     private final ReliableMessageSender messageSender;
     private final StringRedisTemplate redisTemplate;
     private final ExamService examService;
+    private final RedissonClient redissonClient;
 
     /**
      * 定时任务每分钟调用：
@@ -92,27 +96,47 @@ public class ExamCollectService {
     public void consumeCollect(String payload) {
         ExamMqMessage msg = JSONUtil.toBean(payload, ExamMqMessage.class);
         String msgKey = msg.getMsgKey();
-        if (!acquireIdempotent(msgKey)) {
-            log.info("收卷消息重复投递，直接跳过 msgKey={}", msgKey);
+        RLock lock = redissonClient.getLock(RedisKeys.submitLock(msg.getExamId(), msg.getUserId()));
+        boolean locked;
+        try {
+            locked = lock.tryLock(0, 30, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BizException("收卷处理中断，请重试");
+        }
+        if (!locked) {
+            log.info("交卷锁被占用，收卷消息等待重新投递 msgKey={}", msgKey);
             return;
         }
-        Exam exam = examMapper.selectById(msg.getExamId());
-        ExamRecord record = recordMapper.selectByExamAndUser(msg.getExamId(), msg.getUserId());
-        if (exam == null || record == null) {
-            log.warn("收卷消息对应数据不存在，确认消费避免卡死 msgKey={}", msgKey);
+        try {
+            if (!acquireIdempotent(msgKey)) {
+                log.info("收卷消息重复投递，直接跳过 msgKey={}", msgKey);
+                return;
+            }
+            Exam exam = examMapper.selectById(msg.getExamId());
+            ExamRecord record = recordMapper.selectByExamAndUser(msg.getExamId(), msg.getUserId());
+            if (exam == null || record == null) {
+                log.warn("收卷消息对应数据不存在，确认消费避免卡死 msgKey={}", msgKey);
+                messageSender.markConsumed(msgKey);
+                return;
+            }
+            ExamRecordStatusEnum status = ExamRecordStatusEnum.values()[record.getStatus()];
+            if (status.isFinal() || status == ExamRecordStatusEnum.GRADING) {
+                redisTemplate.delete(RedisKeys.examSession(exam.getId(), record.getUserId()));
+                redisTemplate.delete(RedisKeys.answerSnapshot(exam.getId(), record.getUserId()));
+                messageSender.markConsumed(msgKey);
+                return;
+            }
+            examService.forceFinish(exam, record, ExamRecordStatusEnum.AUTO_COLLECTING);
+            redisTemplate.delete(RedisKeys.examSession(exam.getId(), record.getUserId()));
+            redisTemplate.delete(RedisKeys.answerSnapshot(exam.getId(), record.getUserId()));
             messageSender.markConsumed(msgKey);
-            return;
+            log.info("自动收卷完成 examId={} userId={}", msg.getExamId(), msg.getUserId());
+        } finally {
+            if (lock.isHeldByCurrentThread()) {
+                lock.unlock();
+            }
         }
-        ExamRecordStatusEnum status = ExamRecordStatusEnum.values()[record.getStatus()];
-        if (status.isFinal() || status == ExamRecordStatusEnum.GRADING) {
-            messageSender.markConsumed(msgKey);
-            return;
-        }
-        examService.forceFinish(exam, record, ExamRecordStatusEnum.AUTO_COLLECTING);
-        redisTemplate.delete(RedisKeys.examSession(exam.getId(), record.getUserId()));
-        redisTemplate.delete(RedisKeys.answerSnapshot(exam.getId(), record.getUserId()));
-        messageSender.markConsumed(msgKey);
-        log.info("自动收卷完成 examId={} userId={}", msg.getExamId(), msg.getUserId());
     }
 
     /** Redis SETNX 消费幂等：首次返回 true */

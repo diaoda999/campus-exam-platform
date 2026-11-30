@@ -4,10 +4,14 @@ import cn.hutool.crypto.digest.BCrypt;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.campus.exam.common.enums.RoleEnum;
+import com.campus.exam.common.exception.BizException;
 import com.campus.exam.common.result.PageResult;
+import com.campus.exam.common.result.ResultCode;
+import com.campus.exam.mapper.ExamRecordMapper;
 import com.campus.exam.mapper.SysClassMapper;
 import com.campus.exam.mapper.SysUserMapper;
 import com.campus.exam.model.dto.UserDTO;
+import com.campus.exam.model.entity.ExamRecord;
 import com.campus.exam.model.entity.SysClass;
 import com.campus.exam.model.entity.SysUser;
 import com.campus.exam.model.vo.UserVO;
@@ -15,6 +19,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -25,18 +30,24 @@ public class SysUserService {
 
     private final SysUserMapper userMapper;
     private final SysClassMapper classMapper;
+    private final ExamRecordMapper recordMapper;
 
     @Transactional
     public Long create(UserDTO dto) {
         Long count = userMapper.selectCount(Wrappers.<SysUser>lambdaQuery().eq(SysUser::getUsername, dto.getUsername()));
         if (count > 0) {
-            throw new IllegalArgumentException("用户名已存在");
+            throw new BizException("用户名已存在");
         }
+        String role = dto.getRole() == null ? RoleEnum.STUDENT.getCode() : dto.getRole();
+        validateRole(role);
+        String password = dto.getPassword() == null ? "123456" : dto.getPassword();
+        validatePassword(password);
+        validateClass(dto.getClassId(), role);
         SysUser user = new SysUser();
         user.setUsername(dto.getUsername());
-        user.setPassword(BCrypt.hashpw(dto.getPassword() == null ? "123456" : dto.getPassword()));
+        user.setPassword(BCrypt.hashpw(password));
         user.setRealName(dto.getRealName());
-        user.setRole(dto.getRole() == null ? RoleEnum.STUDENT.getCode() : dto.getRole());
+        user.setRole(role);
         user.setClassId(dto.getClassId());
         user.setStatus(dto.getStatus() == null ? 1 : dto.getStatus());
         userMapper.insert(user);
@@ -45,16 +56,57 @@ public class SysUserService {
 
     @Transactional
     public void update(UserDTO dto) {
+        SysUser existed = userMapper.selectById(dto.getId());
+        if (existed == null) {
+            throw new BizException(ResultCode.NOT_FOUND, "用户不存在");
+        }
+        String role = dto.getRole() == null ? existed.getRole() : dto.getRole();
+        validateRole(role);
+        Long classId = dto.getClassId() == null ? existed.getClassId() : dto.getClassId();
+        validateClass(classId, role);
         SysUser user = new SysUser();
         user.setId(dto.getId());
         user.setRealName(dto.getRealName());
-        user.setRole(dto.getRole());
-        user.setClassId(dto.getClassId());
+        user.setRole(role);
+        user.setClassId(classId);
         user.setStatus(dto.getStatus());
+        if (dto.getUsername() != null && !dto.getUsername().isBlank()
+                && !dto.getUsername().equals(existed.getUsername())) {
+            Long count = userMapper.selectCount(Wrappers.<SysUser>lambdaQuery()
+                    .eq(SysUser::getUsername, dto.getUsername())
+                    .ne(SysUser::getId, dto.getId()));
+            if (count > 0) {
+                throw new BizException("用户名已存在");
+            }
+            user.setUsername(dto.getUsername());
+        }
         if (dto.getPassword() != null && !dto.getPassword().isBlank()) {
+            validatePassword(dto.getPassword());
             user.setPassword(BCrypt.hashpw(dto.getPassword()));
         }
         userMapper.updateById(user);
+    }
+
+    private void validateRole(String role) {
+        boolean valid = Arrays.stream(RoleEnum.values()).anyMatch(r -> r.getCode().equals(role));
+        if (!valid) {
+            throw new BizException("角色不合法");
+        }
+    }
+
+    private void validatePassword(String password) {
+        if (password.length() < 6) {
+            throw new BizException("密码长度不能少于6位");
+        }
+    }
+
+    private void validateClass(Long classId, String role) {
+        if (classId != null && classMapper.selectById(classId) == null) {
+            throw new BizException("班级不存在");
+        }
+        if (RoleEnum.STUDENT.getCode().equals(role) && classId == null) {
+            throw new BizException("学生必须选择班级");
+        }
     }
 
     public PageResult<UserVO> page(long pageNum, long pageSize, String role, Long classId) {
@@ -88,6 +140,10 @@ public class SysUserService {
 
     @Transactional
     public void delete(Long id) {
+        Long records = recordMapper.selectCount(Wrappers.<ExamRecord>lambdaQuery().eq(ExamRecord::getUserId, id));
+        if (records > 0) {
+            throw new BizException("该用户存在考试记录，不能删除");
+        }
         userMapper.deleteById(id);
     }
 }

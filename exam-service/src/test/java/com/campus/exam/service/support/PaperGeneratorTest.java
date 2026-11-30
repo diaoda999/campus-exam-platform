@@ -82,7 +82,6 @@ class PaperGeneratorTest {
     @Test
     @DisplayName("难度回溯后平均难度向目标收敛")
     void shouldConvergeDifficulty() {
-        // 全是难度 1 的候选 10 道
         List<CandidateQuestion> easy = new ArrayList<>();
         for (int i = 1; i <= 10; i++) {
             easy.add(new CandidateQuestion((long) i, 1, 1, 0, Set.of(1L)));
@@ -91,8 +90,19 @@ class PaperGeneratorTest {
                 PaperGenerator.GroupReq.builder().questionType(1).count(5).build());
         PaperGenerator.GenResult result = PaperGenerator.generate(easy, groups, 5.0, 0.3, null, 50);
 
-        // 候选全为难度1，无法逼近目标5，应给出未满足说明，平均难度仍如实反映为1
         assertEquals(1.0, result.getAvgDifficulty());
         assertFalse(result.isSuccess());
+    }
+
+    @Test
+    @DisplayName("难度交换后知识点最低题量必须仍然满足")
+    void coverageMustRemainSatisfied() {
+        CandidateQuestion q1 = new CandidateQuestion(1L, 1, 1, 0, Set.of(1L));
+        CandidateQuestion q2 = new CandidateQuestion(2L, 1, 1, 0, Set.of(1L));
+        CandidateQuestion q3 = new CandidateQuestion(3L, 1, 5, 0, Set.of(2L));
+        Map<Long, CandidateQuestion> byId = Map.of(1L, q1, 2L, q2, 3L, q3);
+
+        assertTrue(PaperGenerator.coverageSatisfied(Set.of(1L, 2L), byId, Map.of(1L, 2)));
+        assertFalse(PaperGenerator.coverageSatisfied(Set.of(1L, 3L), byId, Map.of(1L, 2)));
     }
 }

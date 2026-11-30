@@ -142,6 +142,13 @@ public final class PaperGenerator {
                 if (remove != null) {
                     CandidateQuestion replace = chooseSwapIn(pool, chosen, remove, byId, targetDiff);
                     if (replace != null) {
+                        Set<Long> candidate = new HashSet<>(chosen);
+                        candidate.remove(remove.getQuestionId());
+                        candidate.add(replace.getQuestionId());
+                        if (!coverageSatisfied(candidate, byId, coverageMin)) {
+                            unmet.add("难度调整会破坏知识点覆盖约束，已保留当前选题");
+                            break;
+                        }
                         chosen.remove(remove.getQuestionId());
                         chosen.add(replace.getQuestionId());
                         swaps++;
@@ -203,6 +210,26 @@ public final class PaperGenerator {
             return 0;
         }
         return Math.abs(q.getDifficulty() - targetDiff);
+    }
+
+    /** 校验当前选题是否仍满足每个知识点的最低题量 */
+    static boolean coverageSatisfied(Set<Long> chosen,
+                                             Map<Long, CandidateQuestion> byId,
+                                             Map<Long, Integer> coverageMin) {
+        if (coverageMin == null || coverageMin.isEmpty()) {
+            return true;
+        }
+        for (Map.Entry<Long, Integer> entry : coverageMin.entrySet()) {
+            long count = chosen.stream().map(byId::get)
+                    .filter(java.util.Objects::nonNull)
+                    .filter(q -> q.getKnowledgeIds() != null
+                            && q.getKnowledgeIds().contains(entry.getKey()))
+                    .count();
+            if (count < entry.getValue()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** gap>0 偏难：优先移除难题；gap<0 偏易：优先移除易题 */

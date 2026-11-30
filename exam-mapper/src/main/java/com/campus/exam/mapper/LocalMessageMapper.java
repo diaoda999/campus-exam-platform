@@ -16,7 +16,7 @@ public interface LocalMessageMapper extends BaseMapper<LocalMessage> {
     @Select("""
             SELECT * FROM local_message
             WHERE status IN ('PENDING','SENT')
-              AND retry_count < #{maxRetry}
+              AND retry_count <= #{maxRetry}
               AND (next_retry_time IS NULL OR next_retry_time <= #{now})
             ORDER BY id ASC
             LIMIT #{limit}

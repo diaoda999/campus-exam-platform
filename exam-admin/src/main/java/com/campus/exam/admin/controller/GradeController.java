@@ -1,5 +1,6 @@
 package com.campus.exam.admin.controller;
 
+import com.campus.exam.admin.security.RequireRole;
 import com.campus.exam.common.context.UserContext;
 import com.campus.exam.common.result.Result;
 import com.campus.exam.model.dto.GradeFinishDTO;
@@ -24,6 +25,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/grade")
 @RequiredArgsConstructor
+@RequireRole({"TEACHER", "ADMIN"})
 public class GradeController {
 
     private final GradeService gradeService;
@@ -56,6 +58,7 @@ public class GradeController {
         return Result.ok();
     }
 
+    @RequireRole("STUDENT")
     @GetMapping("/my-result")
     public Result<ExamRecord> myResult(@RequestParam Long examId) {
         return Result.ok(gradeService.myResult(examId, UserContext.getUserId()));

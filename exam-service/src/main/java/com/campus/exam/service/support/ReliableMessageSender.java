@@ -112,6 +112,18 @@ public class ReliableMessageSender {
         messageMapper.updateById(update);
     }
 
+    /** 消费侧进入异常队列时，同步把本地消息标记为 DEAD，避免补偿任务重复投递 */
+    public void markDeadByMsgKey(String msgKey) {
+        LocalMessage db = messageMapper.selectOne(
+                com.baomidou.mybatisplus.core.toolkit.Wrappers.<LocalMessage>lambdaQuery()
+                        .eq(LocalMessage::getMsgKey, msgKey));
+        if (db == null) {
+            log.warn("标记 DEAD 时未找到本地消息 msgKey={}", msgKey);
+            return;
+        }
+        markDead(db.getId());
+    }
+
     public String maxRetry() {
         return String.valueOf(MQConstants.MAX_CONSUME_RETRY);
     }

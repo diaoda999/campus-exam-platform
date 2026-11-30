@@ -1,5 +1,6 @@
 package com.campus.exam.admin.controller;
 
+import com.campus.exam.admin.security.RequireRole;
 import com.campus.exam.common.result.Result;
 import com.campus.exam.model.dto.KnowledgeDTO;
 import com.campus.exam.model.entity.KnowledgePoint;
@@ -21,6 +22,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/knowledge")
 @RequiredArgsConstructor
+@RequireRole({"TEACHER", "ADMIN"})
 public class KnowledgeController {
 
     private final KnowledgeService knowledgeService;

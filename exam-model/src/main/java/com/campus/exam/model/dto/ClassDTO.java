@@ -10,4 +10,6 @@ public class ClassDTO {
 
     @NotBlank
     private String className;
+
+    private Long teacherId;
 }

@@ -11,6 +11,12 @@ spring:
     url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:campus_exam}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
     username: ${DB_USER:root}
     password: ${DB_PASSWORD:root123456}
+  flyway:
+    enabled: true
+    # 已存在的库按版本 2 基线化，避免重复执行建表与演示数据
+    baseline-on-migrate: true
+    baseline-version: 2
+    locations: classpath:db/migration
   data:
     redis:
       host: ${REDIS_HOST:localhost}

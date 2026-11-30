@@ -9,6 +9,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 @TableName("knowledge_point")
@@ -20,6 +21,10 @@ public class KnowledgePoint {
     private String name;
 
     private Long parentId;
+
+    /** 子节点，仅在树结构返回时填充 */
+    @TableField(exist = false)
+    private List<KnowledgePoint> children;
 
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;

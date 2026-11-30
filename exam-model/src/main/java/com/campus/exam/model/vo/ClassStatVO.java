@@ -16,6 +16,9 @@ public class ClassStatVO {
     private Long classId;
     private String examName;
     private Integer attendCount;
+    /** 应考人数与缺考人数 */
+    private Integer totalStudents;
+    private Integer absentCount;
     private BigDecimal avgScore;
     private BigDecimal maxScore;
     private BigDecimal minScore;

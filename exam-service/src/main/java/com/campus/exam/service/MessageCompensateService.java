@@ -32,7 +32,7 @@ public class MessageCompensateService {
         List<LocalMessage> messages = messageMapper.selectCompensable(LocalDateTime.now(), MAX_SEND_RETRY, BATCH);
         for (LocalMessage msg : messages) {
             int retry = (msg.getRetryCount() == null ? 0 : msg.getRetryCount()) + 1;
-            if (retry > MAX_SEND_RETRY) {
+            if (retry >= MAX_SEND_RETRY) {
                 sender.markDead(msg.getId());
                 log.error("消息超过最大投递次数，标记 DEAD，需人工介入 msgKey={}", msg.getMsgKey());
                 continue;

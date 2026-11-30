@@ -23,9 +23,10 @@
             <el-tag :type="row.status===1?'primary':'warning'">{{row.status===1?'正式':'草稿'}}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="230">
+        <el-table-column label="操作" width="320">
           <template #default="{row}">
             <el-button link type="primary" @click="view(row.id)">预览</el-button>
+            <el-button v-if="row.status===0" link type="primary" @click="openDraftEdit(row.id)">编辑</el-button>
             <el-button v-if="row.status===0" link type="success" @click="doPublish(row.id)">发布</el-button>
             <el-popconfirm title="删除试卷？" @confirm="remove(row.id)">
               <template #reference><el-button link type="danger">删除</el-button></template>
@@ -99,10 +100,38 @@
         <el-table-column prop="typeDesc" label="题型" width="90"/>
         <el-table-column prop="stem" label="题干" show-overflow-tooltip/>
         <el-table-column prop="difficulty" label="难度" width="80"/>
+        <el-table-column label="分值" width="130">
+          <template #default="{row}">
+            <el-input-number v-model="row.manualScore" :min="1" :max="100" size="small"/>
+          </template>
+        </el-table-column>
       </el-table>
       <template #footer>
         <el-button @click="manualDialog=false">取消</el-button>
         <el-button type="primary" @click="saveManual">保存草稿</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 草稿编辑：逐题分值 -->
+    <el-dialog v-model="editDialog" title="编辑草稿" width="780px">
+      <el-form inline>
+        <el-form-item label="名称"><el-input v-model="editForm.name" style="width:220px"/></el-form-item>
+        <el-form-item label="时长">
+          <el-input-number v-model="editForm.suggestDuration" :min="10" :max="300"/>
+        </el-form-item>
+      </el-form>
+      <el-table :data="editForm.items" border max-height="380">
+        <el-table-column prop="typeDesc" label="题型" width="90"/>
+        <el-table-column prop="stem" label="题干" show-overflow-tooltip/>
+        <el-table-column label="分值" width="130">
+          <template #default="{row}">
+            <el-input-number v-model="row.score" :min="1" :max="100" size="small"/>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button @click="editDialog=false">取消</el-button>
+        <el-button type="primary" @click="saveEdit">保存草稿</el-button>
       </template>
     </el-dialog>
 
@@ -117,11 +146,14 @@
         <div v-for="g in detail.groups" :key="g.questionType" style="margin-top:16px">
           <el-divider content-position="left">{{g.typeDesc}}</el-divider>
           <div v-for="(item,idx) in g.items" :key="item.questionId" class="q-item">
-            <p><b>{{idx+1}}.（{{item.score}}分）</b>{{item.stem}}</p>
+            <p><b>{{idx+1}}.（{{item.score}}分）</b>{{item.stem}}
+              <el-button v-if="detail.status===0" link type="warning"
+                         @click="replaceOne(item.questionId)">替换</el-button>
+            </p>
             <div v-if="item.options" style="padding-left:16px;color:#555">
               <p v-for="opt in parseOptions(item.options)" :key="opt.key">{{opt.key}}. {{opt.text}}</p>
             </div>
-            <p class="ans">参考答案：{{item.answer}}　<span v-if="item.analysis">解析：{{item.analysis}}</span></p>
+            <p class="ans">参考答案：{{item.answer}} <span v-if="item.analysis">解析：{{item.analysis}}</span></p>
           </div>
         </div>
       </template>
@@ -134,7 +166,7 @@ import { reactive, ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   paperPage, autoGenerate, paperDetail, publishPaper, deletePaper,
-  savePaper, knowledgeTree, pageQuestion
+  savePaper, knowledgeTree, pageQuestion, replacePaperQuestion
 } from '../../utils/api'
 
 const types = [
@@ -181,15 +213,36 @@ const openManual = async () => {
   manualType.value = null; manualDialog.value = true; loadBank()
 }
 const loadBank = async () => {
-  bank.value = (await pageQuestion({ pageNum: 1, pageSize: 100, type: manualType.value })).records
+  bank.value = (await pageQuestion({ pageNum: 1, pageSize: 100, type: manualType.value }))
+    .records.map(q => ({ ...q, manualScore: manual.scorePer }))
 }
 const saveManual = async () => {
   if (!manualSelected.value.length) return ElMessage.warning('请先勾选题目')
   await savePaper({
     name: manual.name, suggestDuration: manual.suggestDuration,
-    items: manualSelected.value.map(q => ({ questionId: q.id, score: manual.scorePer }))
+    items: manualSelected.value.map(q => ({ questionId: q.id, score: q.manualScore }))
   })
   ElMessage.success('草稿已保存'); manualDialog.value = false; load()
+}
+
+const editDialog = ref(false)
+const editForm = reactive({ id: null, name: '', suggestDuration: 60, items: [] })
+const openDraftEdit = async (id) => {
+  const d = await paperDetail(id)
+  const items = d.groups.flatMap(g => g.items.map(i => ({
+    questionId: i.questionId, stem: i.stem, typeDesc: g.typeDesc, score: i.score
+  })))
+  Object.assign(editForm, { id: d.id, name: d.name, suggestDuration: d.suggestDuration, items })
+  editDialog.value = true
+}
+const saveEdit = async () => {
+  await savePaper({
+    id: editForm.id, name: editForm.name, suggestDuration: editForm.suggestDuration,
+    items: editForm.items.map(i => ({ questionId: i.questionId, score: i.score }))
+  })
+  ElMessage.success('草稿已更新')
+  editDialog.value = false
+  load()
 }
 
 const doPublish = async (id) => { await publishPaper(id); ElMessage.success('试卷已发布'); load() }
@@ -199,6 +252,11 @@ const remove = async (id) => { await deletePaper(id); load() }
 const detailDialog = ref(false)
 const detail = ref(null)
 const view = async (id) => { detail.value = await paperDetail(id); detailDialog.value = true }
+const replaceOne = async (oldQuestionId) => {
+  await replacePaperQuestion({ paperId: detail.value.id, oldQuestionId })
+  ElMessage.success('已替换同题型候选题')
+  detail.value = await paperDetail(detail.value.id)
+}
 const parseOptions = (s) => { try { return JSON.parse(s) } catch { return [] } }
 </script>
 

@@ -8,11 +8,17 @@ public final class RedisKeys {
     private RedisKeys() {
     }
 
-    /** 登录 JWT 黑名单/续期预留 */
-    public static final String LOGIN_USER = "login:user:%d";
+    /** 登录 JWT 黑名单：login:blacklist:{tokenSha256} -> 1 */
+    public static final String LOGIN_BLACKLIST = "login:blacklist:%s";
+
+    /** 用户 Token 失效时间点（毫秒）：login:invalidbefore:{userId} */
+    public static final String LOGIN_INVALID_BEFORE = "login:invalidbefore:%d";
 
     /** 一次性考试 Token：exam:token:{token} -> userId:examId 绑定 JSON */
     public static final String EXAM_TOKEN = "exam:token:%s";
+
+    /** 考生当前有效的考试 Token：exam:currenttoken:{examId}:{userId} -> token */
+    public static final String EXAM_CURRENT_TOKEN = "exam:currenttoken:%d:%d";
 
     /** 考生答题快照 Hash：field=questionId, value=作答内容；__meta__ 存元信息 */
     public static final String ANSWER_SNAPSHOT = "exam:%d:user:%d";
@@ -47,8 +53,20 @@ public final class RedisKeys {
     /** MQ 幂等标记 TTL（分钟） */
     public static final long MQ_IDEM_TTL_MINUTES = 10L;
 
+    public static String loginBlacklist(String tokenHash) {
+        return String.format(LOGIN_BLACKLIST, tokenHash);
+    }
+
+    public static String loginInvalidBefore(Long userId) {
+        return String.format(LOGIN_INVALID_BEFORE, userId);
+    }
+
     public static String examToken(String token) {
         return String.format(EXAM_TOKEN, token);
+    }
+
+    public static String examCurrentToken(Long examId, Long userId) {
+        return String.format(EXAM_CURRENT_TOKEN, examId, userId);
     }
 
     public static String answerSnapshot(Long examId, Long userId) {

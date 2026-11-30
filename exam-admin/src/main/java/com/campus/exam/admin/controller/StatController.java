@@ -1,5 +1,6 @@
 package com.campus.exam.admin.controller;
 
+import com.campus.exam.admin.security.RequireRole;
 import com.campus.exam.common.result.Result;
 import com.campus.exam.model.vo.ClassStatVO;
 import com.campus.exam.service.StatService;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/stat")
 @RequiredArgsConstructor
+@RequireRole({"TEACHER", "ADMIN"})
 public class StatController {
 
     private final StatService statService;
